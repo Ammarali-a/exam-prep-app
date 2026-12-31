@@ -843,19 +843,14 @@
         function submitQuiz() {
             if (quizTimer) clearInterval(quizTimer);
             
-            // Calculate score
-            let score = 0;
-            currentQuestions.forEach((question, index) => {
-                if (userAnswers[index] === question.correct_answer) {
-                    score += question.points || 1;
-                }
-            });
-            
             // Calculate time taken
             const timeTaken = currentQuiz.time_limit > 0 ? 
                 (currentQuiz.time_limit * 60) - timeRemaining : 0;
             
-            // Save results
+            // One answer per question, in the same order as the questions
+            const answers = currentQuestions.map((question, index) => userAnswers[index] || null);
+            
+            // Save answers. The server calculates the score.
             const token = localStorage.getItem('token');
             
             fetch(`${API_BASE}/api/results`, {
@@ -866,17 +861,22 @@
                 },
                 body: JSON.stringify({
                     quiz_id: currentQuiz.id,
-                    score: score,
-                    total_questions: currentQuestions.length,
+                    answers: answers,
                     time_taken: timeTaken
                 })
             })
-            .then(response => response.json())
-            .then(data => {
-                // Show results
-                document.getElementById('final-score').textContent = `${score} / ${currentQuestions.length}`;
+            .then(response => response.json().then(data => ({ ok: response.ok, data })))
+            .then(({ ok, data }) => {
+                if (!ok || data.error) {
+                    throw new Error(data.error || 'Error saving results');
+                }
                 
-                const percentage = (score / currentQuestions.length) * 100;
+                // Show results from the server
+                const score = Number(data.score) || 0;
+                const total = Number(data.total_questions) || 0;
+                document.getElementById('final-score').textContent = `${score} / ${total}`;
+                
+                const percentage = total > 0 ? (score / total) * 100 : 0;
                 let message = '';
                 if (percentage >= 80) {
                     message = 'Excellent job!';

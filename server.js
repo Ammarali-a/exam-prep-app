@@ -160,7 +160,7 @@ app.get('/api/quizzes/:id', authenticateToken, (req, res) => {
 // Get quiz questions
 app.get('/api/quizzes/:id/questions', authenticateToken, (req, res) => {
     const quizId = req.params.id;
-    const query = 'SELECT id, question_text, option_a, option_b, option_c, option_d, points FROM questions1 WHERE quiz_id = ?';
+    const query = 'SELECT id, question_text, option_a, option_b, option_c, option_d, points FROM questions1 WHERE quiz_id = ? ORDER BY id';
     
     db.execute(query, [quizId], (err, results) => {
         if (err) {
@@ -172,20 +172,49 @@ app.get('/api/quizzes/:id/questions', authenticateToken, (req, res) => {
 
 // Submit quiz results
 app.post('/api/results', authenticateToken, (req, res) => {
-    const { quiz_id, score, total_questions, time_taken } = req.body;
+    const { quiz_id, answers, time_taken } = req.body;
     const user_id = req.user.id;
-    
-    const query = 'INSERT INTO results1 (user_id, quiz_id, score, total_questions, time_taken) VALUES (?, ?, ?, ?, ?)';
-    
-    db.execute(query, [user_id, quiz_id, score, total_questions, time_taken], (err, results) => {
+
+    if (!quiz_id || !Array.isArray(answers)) {
+        return res.status(400).json({ error: 'Quiz id and answers are required' });
+    }
+
+    const quizQuery = 'SELECT id, question_text, option_a, option_b, option_c, option_d, correct_answer, points FROM questions1 WHERE quiz_id = ? ORDER BY id';
+
+    db.execute(quizQuery, [quiz_id], (err, questions) => {
         if (err) {
             return res.status(500).json({ error: 'Database error' });
         }
-        res.json({ 
-            message: 'Results saved successfully', 
-            result_id: results.insertId,
-            score: score,
-            total_questions: total_questions
+        if (questions.length === 0) {
+            return res.status(400).json({ error: 'Quiz has no questions' });
+        }
+
+        // Score on the server so the browser never needs the correct answers.
+        // The total is the max points, so the saved score and total always match.
+        let score = 0;
+        let total_points = 0;
+        questions.forEach((question, index) => {
+            const points = Number(question.points) || 1;
+            total_points += points;
+            const answer = typeof answers[index] === 'string' ? answers[index].toLowerCase() : null;
+            if (answer === question.correct_answer) {
+                score += points;
+            }
+        });
+
+        const timeTaken = Number(time_taken) || 0;
+        const query = 'INSERT INTO results1 (user_id, quiz_id, score, total_questions, time_taken) VALUES (?, ?, ?, ?, ?)';
+
+        db.execute(query, [user_id, quiz_id, score, total_points, timeTaken], (err, results) => {
+            if (err) {
+                return res.status(500).json({ error: 'Database error' });
+            }
+            res.json({
+                message: 'Results saved successfully',
+                result_id: results.insertId,
+                score: score,
+                total_questions: total_points
+            });
         });
     });
 });
